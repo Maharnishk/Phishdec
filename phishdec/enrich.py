@@ -5,6 +5,8 @@ import math
 import re
 from urllib.parse import urlparse
 
+from .generator import split_domain
+
 SUSPICIOUS_KEYWORDS = [
     "secure", "login", "verify", "account", "update", "confirm", "signin",
     "bank", "wallet", "crypto", "free", "bonus", "prize", "support",
@@ -50,21 +52,27 @@ def score_domain(variant: str, legit: str, check: dict | None = None) -> dict:
     legit = legit.lower().strip().rstrip(".")
     v_host = v.split("://")[-1].split("/")[0].split(":")[0].split("?")[0]
     l_host = legit.split("://")[-1].split("/")[0]
-    v_sld, _, v_tld = v_host.rpartition(".")
-    v_sld = v_sld.split(".")[-1] if "." in v_sld else v_sld
-    l_sld, _, l_tld = l_host.rpartition(".")
+    try:
+        v_sld, v_tld = split_domain(v_host)
+    except ValueError:
+        v_sld, _, v_tld = v_host.rpartition(".")
+        v_sld = v_sld.split(".")[-1] if "." in v_sld else v_sld
+    try:
+        l_sld, l_tld = split_domain(l_host) if l_host else ("", "")
+    except ValueError:
+        l_sld, _, l_tld = l_host.rpartition(".")
 
     score = 0
     reasons: list[str] = []
 
     dist = levenshtein(v_sld, l_sld)
-    if dist == 1:
+    if l_sld and dist == 1:
         score += 35
         reasons.append(f"edit-distance=1 from '{l_sld}' (+35)")
-    elif dist == 2:
+    elif l_sld and dist == 2:
         score += 25
         reasons.append(f"edit-distance=2 from '{l_sld}' (+25)")
-    elif v_sld == l_sld and v_tld != l_tld:
+    elif l_sld and v_sld == l_sld and v_tld != l_tld:
         score += 25
         reasons.append(f"same SLD, different TLD .{v_tld} (+25)")
 
@@ -176,9 +184,16 @@ def analyze_url(url: str, legit_domains: list[str] | None = None) -> dict:
     if host in SHORTENERS:
         score += 15
         flags.append("known URL shortener — hides destination (+15)")
-    if p.port and p.port not in (80, 443):
+    try:
+        port = p.port
+    except ValueError:
+        port = -1
+    if port == -1:
         score += 10
-        flags.append(f"non-standard port {p.port} (+10)")
+        flags.append("invalid port (+10)")
+    elif port and port not in (80, 443):
+        score += 10
+        flags.append(f"non-standard port {port} (+10)")
     if host.count(".") >= 3:
         score += 10
         flags.append("deep subdomain chain (+10)")
@@ -192,9 +207,15 @@ def analyze_url(url: str, legit_domains: list[str] | None = None) -> dict:
         score += 5
         flags.append("open-redirect param (+5)")
 
+    def _sld(h: str) -> str:
+        try:
+            return split_domain(h)[0]
+        except ValueError:
+            return h.split(".")[0] if "." in h else h
+
     for legit in legit_domains:
-        lsld = legit.split(".")[0]
-        hsld = host.split(".")[0] if "." in host else host
+        lsld = _sld(legit)
+        hsld = _sld(host)
         d = levenshtein(hsld, lsld)
         if host != legit and (d <= 2 or (hsld == lsld and host != legit)):
             score += 30

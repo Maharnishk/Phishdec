@@ -10,7 +10,7 @@ Given `example.com`, PhishDec generates typosquat variants, checks which are reg
 
 - **Generator** (`generator.py`): omission, transposition, duplication, insertion, keyboard-typo, ASCII/Unicode homoglyphs, bitsquat, hyphenation, dot-split, vowel-swap, pluralisation, prefix/suffix, TLD-swap. Each variant is labelled with its technique.
 - **Checker** (`checker.py`): DNS + WHOIS + Certificate Transparency. Bulk mode DNS-scans everything first, then deep-checks only hits (or all if batch ≤ 60).
-- **Scoring** (`enrich.py`): 0–100 risk score. +35 for edit-distance 1, +20 if registered, +20 for punycode/unicode, +15 for keywords/high-abuse TLD/homoglyph, +10 for keyboard/TLD-swap.
+- **Scoring** (`enrich.py`): 0–100 risk score. +35 for edit-distance 1, +20 if registered, +20 each for punycode and for non-ASCII chars (they can stack), +15 for keywords/high-abuse TLD/homoglyph, +10 for keyboard/TLD-swap.
 - **Quishing** (`quishing.py`): decode QRs (pyzbar → OpenCV), analyse URLs (IP host, `@` trick, shortener, brand typosquat), generate training QR kits.
 - **Reports** (`reporter.py`): searchable HTML + JSON (full evidence) + CSV.
 - **Watch** (`watcher.py`): poll variant set, alert on newly registered domains.
@@ -39,7 +39,7 @@ pip install -r requirements.txt
 python -m phishdec.cli --help
 ```
 
-Deps: `requests` (required), `dnspython` + `python-whois` (recommended), `opencv-python` + `pillow` (QR scan), `qrcode[pil]` (QR generation). Minimal install works with just `requests` — other steps report `skipped` instead of crashing.
+Deps: `requests` (required), `dnspython` + `python-whois` (recommended), `opencv-python` + `pillow` (QR scan), `qrcode[pil]` (QR generation). Minimal install (`requests` only) still runs generation/DNS; optional WHOIS/CT/QR steps report `skipped`/unavailable instead of crashing.
 
 ## Usage
 

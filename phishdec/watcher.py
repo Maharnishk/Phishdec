@@ -48,17 +48,14 @@ def watch(domain: str, interval: int = 3600, max_variants: int = 2000,
                 gone = known_registered - reg
                 if new:
                     print(f"[watch] ALERT — {len(new)} NEWLY registered:")
-                    for r in enriched:
-                        if r["domain"] in new:
-                            print(f"  + {r['domain']} [{r['technique']}] "
-                                  f"score={r['score']} {r['verdict']}")
                 else:
                     print("[watch] no new registrations.")
                 if gone:
                     print(f"[watch] {len(gone)} no longer resolve: "
                           f"{sorted(gone)[:5]}")
             for r in (shown if known_registered is None else
-                      [x for x in enriched if x["domain"] in (new if known_registered is not None else set())]):
+                      [x for x in enriched if x["domain"] in new
+                       and (not alert_high_only or x["score"] >= 50)]):
                 print(f"  {'*' if r['score'] >= 50 else '-'} {r['domain']} "
                       f"[{r['technique']}] score={r['score']} {r['verdict']}")
 

@@ -81,7 +81,7 @@ HOMOGLYPH_UNICODE = {
 COMMON_TLDS = [
     "com", "net", "org", "io", "co", "ai", "app", "dev", "info", "biz",
     "us", "uk", "in", "de", "xyz", "top", "site", "online", "shop",
-    "net", "org", "edu", "gov",
+    "edu", "gov",
 ]
 
 VOWELS = "aeiou"
@@ -90,14 +90,37 @@ PREFIXES = ["secure", "login", "verify", "account", "support", "update", "my"]
 SUFFIXES = ["secure", "login", "verify", "pay", "app", "web", "online", "hq"]
 
 
+_SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu", "sch"}
+
+
 def split_domain(domain: str) -> tuple[str, str]:
-    """Split 'example.com' -> ('example', 'com'). Handles multi-label TLDs naively."""
-    domain = domain.strip().lower().rstrip(".")
-    if "." not in domain:
-        return domain, "com"
-    sld, _, tld = domain.rpartition(".")
-    sld = sld.split(".")[-1]  # keep only immediate label for mutation
-    return sld, tld or "com"
+    """Split 'example.com' -> ('example', 'com'); 'example.co.uk' -> ('example', 'co.uk').
+
+    Raises ValueError on anything that isn't a plausible domain (empty,
+    no dot, whitespace/URL punctuation, empty or over-long labels,
+    leading/trailing hyphens, non-alphabetic TLD).
+    """
+    d = domain.strip().lower().rstrip(".")
+    if not d:
+        raise ValueError("domain is empty")
+    if len(d) > 253:
+        raise ValueError(f"domain too long (>253 chars): {domain!r}")
+    labels = d.split(".")
+    if len(labels) < 2:
+        raise ValueError(f"not a domain (need a dot, e.g. example.com): {domain!r}")
+    for lab in labels:
+        if not lab or len(lab) > 63:
+            raise ValueError(f"bad label (empty or >63 chars) in domain: {domain!r}")
+        if lab.startswith("-") or lab.endswith("-"):
+            raise ValueError(f"label starts/ends with '-': {domain!r}")
+        if not all(c.isalnum() or c == "-" for c in lab):
+            raise ValueError(f"invalid character in domain: {domain!r}")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL:
+        return labels[-3], ".".join(labels[-2:])
+    tld = labels[-1]
+    if len(tld) < 2 or not (tld.isalpha() or tld.startswith("xn--")):
+        raise ValueError(f"bad TLD in domain: {domain!r}")
+    return labels[-2], tld
 
 
 def _add(store: dict, variant: str, technique: str, sld: str):
@@ -107,6 +130,8 @@ def _add(store: dict, variant: str, technique: str, sld: str):
     if len(variant) > 63 or len(variant) == 0:
         return
     if variant.startswith("-") or variant.endswith("-"):
+        return
+    if not all(c.isalnum() or c == "-" for c in variant):
         return
     if variant not in store:
         store[variant] = technique
@@ -230,7 +255,13 @@ class TyposquatGenerator:
 
     # -- orchestrator ---------------------------------------------------------
     def generate(self, domain: str) -> list[dict]:
-        """Return [{'variant': fqdn, 'technique': str, 'sld_variant': str}]."""
+        """Return [{'variant': fqdn, 'technique': str, 'sld_variant': str}].
+
+        At most max_variants entries in total (dot-split and TLD-swap
+        variants included); raises ValueError on an invalid domain.
+        """
+        if self.max_variants < 0:
+            raise ValueError("max_variants must be >= 0")
         sld, tld = split_domain(domain)
         merged: dict[str, str] = {}
         for fn in (self.omission, self.transposition, self.duplication,
@@ -250,28 +281,28 @@ class TyposquatGenerator:
                     break
 
         dot_hosts = self.dot_split(sld)  # handled separately (contain a dot)
+        tld_swaps = [a for a in COMMON_TLDS if a != tld] if self.include_tld else []
+        # reserve slots so dot-split/TLD-swap rows survive a small cap
+        main_budget = max(0, self.max_variants - len(dot_hosts) - len(tld_swaps))
 
         results = []
-        for svar, tech in list(merged.items())[:self.max_variants]:
+        for svar, tech in list(merged.items())[:main_budget]:
             results.append({"variant": f"{svar}.{tld}", "technique": tech,
                             "sld_variant": svar, "tld": tld})
         for host, tech in dot_hosts.items():
             results.append({"variant": f"{host}.{tld}", "technique": tech,
                             "sld_variant": host, "tld": tld})
-
-        if self.include_tld:
-            for alt in COMMON_TLDS:
-                if alt != tld:
-                    results.append({"variant": f"{sld}.{alt}",
-                                    "technique": "tld-swap",
-                                    "sld_variant": sld, "tld": alt})
+        for alt in tld_swaps:
+            results.append({"variant": f"{sld}.{alt}",
+                            "technique": "tld-swap",
+                            "sld_variant": sld, "tld": alt})
         # de-dup preserving order
         seen, final = set(), []
         for r in results:
             if r["variant"] not in seen:
                 seen.add(r["variant"])
                 final.append(r)
-        return final[:self.max_variants + len(COMMON_TLDS) + len(dot_hosts)]
+        return final[:self.max_variants]
 
 
 def generate_variants(domain: str, include_unicode: bool = False,

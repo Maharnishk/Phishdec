@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import socket
 import time
+from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 try:
@@ -69,7 +70,7 @@ def _whois_lookup(domain: str, timeout: float = 10.0) -> dict:
     try:
         socket.setdefaulttimeout(timeout)
         w = _whois_lib.whois(domain)  # type: ignore
-        text = str(w.get("status") or w.text if hasattr(w, "text") else w)
+        text = str((w.get("status") if isinstance(w, dict) else getattr(w, "status", None)) or getattr(w, "text", "") or w)
         out["raw"] = (str(w)[:2000])
         # python-whois returns None-ish on unregistered
         domain_name = w.get("domain_name") if isinstance(w, dict) else getattr(w, "domain_name", None)
@@ -78,7 +79,8 @@ def _whois_lookup(domain: str, timeout: float = 10.0) -> dict:
             out["available"] = True if ("No match" in text or "NOT FOUND" in text.upper()) else None
         else:
             out["available"] = False
-        out["registrar"] = str(w.get("registrar")) if isinstance(w, dict) else str(getattr(w, "registrar", None))
+        _reg = w.get("registrar") if isinstance(w, dict) else getattr(w, "registrar", None)
+        out["registrar"] = str(_reg) if _reg else None
         cd = w.get("creation_date") if isinstance(w, dict) else getattr(w, "creation_date", None)
         ed = w.get("expiration_date") if isinstance(w, dict) else getattr(w, "expiration_date", None)
         # normalise list -> first
@@ -100,11 +102,11 @@ def _ct_lookup(domain: str, timeout: float = 10.0) -> dict:
         out["error"] = "requests not installed"
         return out
     try:
-        url = f"https://crt.sh/?q=%25.{domain}&output=json"
+        url = f"https://crt.sh/?q=%25.{quote(domain, safe='')}&output=json"
         r = requests.get(url, timeout=timeout, headers={"User-Agent": "phishdec/1.0"})
         if r.status_code != 200:
             # fallback: exact query
-            url2 = f"https://crt.sh/?q={domain}&output=json"
+            url2 = f"https://crt.sh/?q={quote(domain, safe='')}&output=json"
             r = requests.get(url2, timeout=timeout, headers={"User-Agent": "phishdec/1.0"})
         if r.status_code == 200:
             try:

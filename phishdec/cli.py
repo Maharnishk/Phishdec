@@ -11,11 +11,31 @@ from .enrich import enrich_results
 from .reporter import save_report
 
 
+def _at_least(min_v: int):
+    def conv(s):
+        v = int(s)
+        if v < min_v:
+            raise argparse.ArgumentTypeError(f"value must be >= {min_v}: {s}")
+        return v
+    return conv
+
+
+def _formats(raw: str) -> tuple:
+    valid = {"json", "csv", "html"}
+    out = tuple(x.strip().lower() for x in raw.split(",") if x.strip())
+    bad = [x for x in out if x not in valid]
+    if bad or not out:
+        print(f"error: unknown report format(s): {', '.join(bad) or '(none)'}"
+              " — use json,html,csv", file=sys.stderr)
+        sys.exit(2)
+    return out
+
+
 def _common_gen(p):
     p.add_argument("domain", help="Legitimate domain, e.g. example.com")
     p.add_argument("--unicode", action="store_true", help="Include unicode homoglyphs (IDN)")
     p.add_argument("--no-tld", action="store_true", help="Skip TLD swaps")
-    p.add_argument("--max", type=int, default=2000, help="Max SLD variants (default 2000)")
+    p.add_argument("--max", type=_at_least(0), default=2000, help="Max variants to generate (default 2000)")
 
 
 def cmd_generate(a):
@@ -36,6 +56,7 @@ def cmd_generate(a):
 
 
 def cmd_check(a):
+    formats = _formats(a.formats)
     domains = []
     if a.file:
         with open(a.file, encoding="utf-8") as f:
@@ -56,12 +77,12 @@ def cmd_check(a):
         print(f"{r['domain']}\t{flag}\tscore={r['score']}\t{r['verdict']}")
     if a.report:
         paths = save_report(enriched, a.report,
-                            formats=tuple(a.formats.split(",")),
-                            legit=a.legit or "")
+                            formats=formats, legit=a.legit or "")
         print(f"[saved {', '.join(paths)}]", file=sys.stderr)
 
 
 def cmd_full(a):
+    formats = _formats(a.formats)
     gen = TyposquatGenerator(include_unicode=a.unicode,
                              include_tld=not a.no_tld, max_variants=a.max)
     print(f"[*] generating variants for {a.domain} …", file=sys.stderr)
@@ -81,7 +102,7 @@ def cmd_full(a):
               f"{'REG' if r['registered'] else '---'}\t"
               f"{r['score']}\t{r['verdict']}")
     paths = save_report(enriched, a.report,
-                        formats=tuple(a.formats.split(",")), legit=a.domain)
+                        formats=formats, legit=a.domain)
     print(f"[saved {', '.join(paths)}]", file=sys.stderr)
 
 
@@ -92,6 +113,9 @@ def cmd_scan_qr(a):
         res = scan_qr_text(a.text, legit)
         print(json.dumps(res, indent=2))
         return
+    if not a.image:
+        print("error: provide --image or --text", file=sys.stderr)
+        sys.exit(2)
     from .quishing import decode_qr
     from .enrich import analyze_url
     payloads = decode_qr(a.image)
@@ -106,6 +130,9 @@ def cmd_scan_qr(a):
 
 
 def cmd_make_qr(a):
+    if not a.kit and not a.url:
+        print("error: provide --url or --kit", file=sys.stderr)
+        sys.exit(2)
     from .quishing import generate_awareness_kit, generate_test_qr
     if a.kit:
         manifest = generate_awareness_kit(a.kit, a.out)
@@ -138,19 +165,19 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("domains", nargs="*", help="Domains to check")
     c.add_argument("--file", default=None, help="File with one domain per line")
     c.add_argument("--legit", default="", help="Legit brand domain for scoring context")
-    c.add_argument("--workers", type=int, default=20)
+    c.add_argument("--workers", type=_at_least(1), default=20)
     c.add_argument("--no-whois", action="store_true")
     c.add_argument("--no-ct", action="store_true")
-    c.add_argument("--report", default="phishdec_report", help="Report basename")
+    c.add_argument("--report", default=None, help="Report basename (default: no report)")
     c.add_argument("--formats", default="json,html,csv")
     c.set_defaults(func=cmd_check)
 
     f = sub.add_parser("full", help="Generate + check + score + report")
     _common_gen(f)
-    f.add_argument("--workers", type=int, default=20)
+    f.add_argument("--workers", type=_at_least(1), default=20)
     f.add_argument("--no-whois", action="store_true")
     f.add_argument("--no-ct", action="store_true")
-    f.add_argument("--top", type=int, default=30, help="Show top N rows")
+    f.add_argument("--top", type=_at_least(0), default=30, help="Show top N rows")
     f.add_argument("--report", default="phishdec_report")
     f.add_argument("--formats", default="json,html,csv")
     f.set_defaults(func=cmd_full)
@@ -169,8 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     w = sub.add_parser("watch", help="Continuously monitor for new registrations")
     _common_gen(w)
-    w.add_argument("--interval", type=int, default=3600)
-    w.add_argument("--workers", type=int, default=20)
+    w.add_argument("--interval", type=_at_least(1), default=3600)
+    w.add_argument("--workers", type=_at_least(1), default=20)
     w.add_argument("--iterations", type=int, default=None)
     w.add_argument("--high-only", action="store_true")
     w.set_defaults(func=cmd_watch)
@@ -180,7 +207,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None):
     p = build_parser()
     a = p.parse_args(argv)
-    a.func(a)
+    try:
+        a.func(a)
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from .enrich import analyze_url
+from .generator import split_domain
 
 
 def decode_qr(image_path: str) -> list[str]:
@@ -92,22 +93,22 @@ def generate_awareness_kit(legit_domain: str, outdir: str = "awareness_kit") -> 
     Returns manifest [{'label','url','file','expected_verdict'}].
     """
     os.makedirs(outdir, exist_ok=True)
-    sld, _, tld = legit_domain.lower().rstrip(".").rpartition(".")
-    sld = sld.split(".")[-1]
+    sld, tld = split_domain(legit_domain)
+    swap = sld[:-2] + sld[-1] + sld[-2] if len(sld) >= 2 else sld + sld
     cases = [
-        ("01-legit", f"https://{legit_domain}/login", "CLEAR"),
-        ("02-typosquat-letter-swap", f"https://{sld[:-1]}{sld[-2]}.{tld}/login", "HIGH"),
-        ("03-homoglyph-zero", f"https://{sld.replace('o', '0')}.{tld}/login", "HIGH"),
-        ("04-wrong-tld", f"https://{sld}.xyz/login", "MEDIUM"),
-        ("05-shortener", "https://bit.ly/3xAmP1e", "MEDIUM"),
-        ("06-ip-host", "http://185.22.14.9/secure-login", "HIGH"),
-        ("07-at-trick", f"http://{legit_domain}@evil.example/login", "CRITICAL"),
-        ("08-punycode", "https://xn--pypal-4ve.com/login", "HIGH"),
-        ("09-subdomain-spoof", f"https://{legit_domain}.evil.example/login", "MEDIUM"),
-        ("10-http-downgrade", f"http://{legit_domain}/login", "LOW"),
+        ("01-legit", f"https://{legit_domain}/login"),
+        ("02-typosquat-letter-swap", f"https://{swap}.{tld}/login"),
+        ("03-homoglyph-zero", f"https://{sld.replace('o', '0')}.{tld}/login"),
+        ("04-wrong-tld", f"https://{sld}.xyz/login"),
+        ("05-shortener", "https://bit.ly/3xAmP1e"),
+        ("06-ip-host", "http://185.22.14.9/secure-login"),
+        ("07-at-trick", f"http://{legit_domain}@evil.example/login"),
+        ("08-punycode", "https://xn--pypal-4ve.com/login"),
+        ("09-subdomain-spoof", f"https://{legit_domain}.evil.example/login"),
+        ("10-http-downgrade", f"http://{legit_domain}/login"),
     ]
     manifest = []
-    for label, url, expected in cases:
+    for label, url in cases:
         fp = os.path.join(outdir, f"{label}.png")
         try:
             generate_test_qr(url, fp)
@@ -116,5 +117,6 @@ def generate_awareness_kit(legit_domain: str, outdir: str = "awareness_kit") -> 
             status = f"qr-lib-missing: {e}"
             fp = ""
         manifest.append({"label": label, "url": url, "file": fp,
-                         "expected": expected, "status": status})
+                         "expected": analyze_url(url, [legit_domain])["verdict"],
+                         "status": status})
     return manifest
